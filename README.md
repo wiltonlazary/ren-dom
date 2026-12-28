@@ -405,18 +405,21 @@ root's own nodes. The handler gets the DOM's `PointerEvent`, so ren-core's
 
 A node's moves (ren-core's `$moves`, `listen(node, 'move')`) are
 heard by an IntersectionObserver whose root is the document and whose root
-margin leaves exactly the node's box (from the root's `clientWidth` and
-`clientHeight`), so any move changes its ratio in the next rendering step;
-the box is then measured, `{ type: 'move', x, y }` told when its place
-changed, and a new observer made where it went. A box partly clipped is
-observed at its ratio (a threshold on each side of it). One of which
-nothing shows in its margin (clipped whole, or moved on before the
-observer's first report, as a scroll moves it) is observed everywhere
-until any of it shows. It is observed at once when in the document, and a
-ResizeObserver observes it again at each new size (or once it is laid
-out). A move under a pixel inside the margin is caught by comparing the
-box on the observer's first report. Without an IntersectionObserver
-nothing is heard.
+margin leaves exactly the node's box, so a move changes its ratio in the
+next rendering step; the box is then measured, `{ type: 'move', x, y }`
+told when its place changed, and a new observer made where it went. The
+margin is taken from the root's `clientWidth` and `clientHeight`, or from
+where the observer's first report puts the browser's viewport
+(`rootBounds`: a gutter kept for a scrollbar, one at the left, a page in
+quirks mode, a phone's page wider than its screen). On that report the box
+is compared too: one that moved on (a scroll, an animation) is observed
+again at each step until it rests, and at rest no observer is made. A box
+partly clipped is observed at its ratio (a threshold on each side of it),
+one clipped whole everywhere until any of it shows. It is observed at once
+when in the document; a ResizeObserver observes it again at each new size
+(or once it is laid out), and so do the window's `resize` and a new
+`clientWidth` of the root (a scrollbar that comes or goes). Without an
+IntersectionObserver nothing is heard.
 
 The viewport (ren-core's `$viewport` and `$media`, the host's `viewport`)
 is the window's `innerWidth` and `innerHeight`, as CSS media queries read
@@ -511,8 +514,10 @@ npm test           # declarations, tsc --checkJs --strict, the TypeScript consum
 - `test/moves.test.jsx` covers a node's moves (`$moves`) with stand-in
   observers: the root margin of its box, a move told once and observed
   again where it went, a stale report ignored, a clipped box at its ratio,
-  one clipped whole waiting, one that moves at every step, one scrolled
-  into view, and the stop with its owner.
+  one clipped whole waiting, one that moves at every step and the last
+  step it takes, one scrolled into view, a browser's viewport apart from
+  the root's client box and one that grew, nothing observed anew at rest,
+  and the stop with its owner.
 - `test/list.test.jsx` counts the reconciler's DOM mutations (a
   MutationObserver) on swap, reverse, shuffle, insert, remove, append,
   prepend, clear and replace, with owned and shared elements, fallbacks,

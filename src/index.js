@@ -186,8 +186,15 @@ const ACTIVE = { passive: false };
 /** The distinct styles a host keeps the state class of (ren-canv's caches keep as many). */
 const COMPOSED = 1024;
 
-/** An IntersectionObserver's root margin that takes in any place of a page: a whole number of px every browser's layout units hold. */
-const EVERYWHERE = '10000000px';
+/** An IntersectionObserver's root margin, px, that takes in any place of a page, and leaves the rectangle it makes exact in single precision. */
+const EVERYWHERE = [1000000, 1000000, 1000000, 1000000];
+
+/**
+ * How far the viewport a document's IntersectionObservers take is from its root's client box, px, at the top, right,
+ * bottom and left, as their reports say: a gutter kept for a scrollbar, a scrollbar at the left, a page in quirks mode.
+ * @type {WeakMap<any, number[]>}
+ */
+const views = new WeakMap();
 
 /** A CSS property name (a custom one too): what a state rule may declare. */
 const PROPERTY = /^-{0,2}[a-zA-Z][-a-zA-Z0-9]*$/;
@@ -2826,28 +2833,36 @@ function make(document, options, mode) {
   /**
    * A node's moves (ren-core's `$moves`, `listen(node, 'move')`): an
    * IntersectionObserver whose root is the document and whose root margin
-   * leaves exactly the node's box, so any move changes its ratio and is
-   * heard in the next rendering step; then the box is measured, told when
-   * its place changed, and observed again where it now is. A box partly
+   * leaves exactly the node's box, so a move changes its ratio and is heard
+   * in the next rendering step; then the box is measured, told when its
+   * place changed, and observed again where it now is. The observer's first
+   * report tells whether the box is still there (one on its way is observed
+   * again at each step), whether the margin fits (the viewport may not be
+   * the root's client box) and how much of the box shows: one partly
    * clipped (by a Scroll, the viewport's edge) is observed at its ratio,
-   * heard when that grows or shrinks; one of which nothing shows there
-   * (clipped whole, or moved on before the first report) is observed
-   * everywhere until some of it does. It is observed at once when it is in
-   * the document, and again by a ResizeObserver when its size changes (or
-   * once it is laid out). Where the window has no IntersectionObserver
-   * nothing is heard.
+   * heard when that grows or shrinks, and one clipped whole everywhere,
+   * until some of it shows. It is observed at once when it is in the
+   * document, and again when its size changes (or once it is laid out) and
+   * when the window's size or a scrollbar changes the viewport. Where the
+   * window has no IntersectionObserver nothing is heard.
    * @param {any} node @param {(event: any) => void} handler
    */
   const moving = (node, handler) => {
     const d = node.ownerDocument ?? doc;
-    const Observer = d.defaultView?.IntersectionObserver;
+    const win = d.defaultView;
+    const Observer = win?.IntersectionObserver;
     if (typeof Observer !== 'function') return () => {};
+    const root = d.documentElement;
     /** Where it was last told (NaN: not yet measured). */
     let x = NaN;
     let y = NaN;
     /** The size of the box observed. */
     let w = -1;
     let h = -1;
+    /** The root's client width its margin was taken from. */
+    let wide = -1;
+    /** How often it was observed again where it rests, for a better margin: bounded, as a browser may take margins otherwise. */
+    let tries = 0;
     let open = true;
     /** @type {any} */
     let io = null;
@@ -2864,18 +2879,22 @@ function make(document, options, mode) {
       handler({ type: 'move', x, y, target: node, currentTarget: node });
       return true;
     };
-    /** Measures, tells a move, and observes the box where it is, at `ratio` of it showing (1: whole). @param {number} ratio */
-    const observe = ratio => {
+    /** Tells a move, and observes the box where it is, at `ratio` of it showing (1: whole). @param {number} ratio @param {any} [r] the box, measured */
+    const observe = (ratio, r = null) => {
       io?.disconnect();
       io = null;
       if (!open || !node.isConnected) return;
-      const r = node.getBoundingClientRect();
-      place(r);
+      r ??= node.getBoundingClientRect();
+      if (place(r)) tries = 0;
       w = r.width;
       h = r.height;
       if (!open || w <= 0 || h <= 0) return;
-      const root = d.documentElement;
-      const margin = ratio <= 0 ? EVERYWHERE : `${-Math.floor(r.top)}px ${-Math.floor(root.clientWidth - r.right)}px ${-Math.floor(root.clientHeight - r.bottom)}px ${-Math.floor(r.left)}px`;
+      wide = root.clientWidth;
+      const right = wide;
+      const bottom = root.clientHeight;
+      const off = views.get(d) ?? [0, 0, 0, 0];
+      const margin = ratio <= 0 ? EVERYWHERE : [r.top - off[0], right + off[1] - r.right, bottom + off[2] - r.bottom, r.left - off[3]].map(v => -Math.floor(v));
+      const rootMargin = margin.map(v => `${v}px`).join(' ');
       // Clipped: heard when more or less of it shows; nothing of it there: when any shows, wherever.
       const threshold = ratio >= 1 ? [1] : ratio <= 0 ? [1e-7] : [ratio, Math.min(1, ratio + 1e-4)];
       let first = true;
@@ -2885,36 +2904,62 @@ function make(document, options, mode) {
       const heard = entries => {
         // A report queued before it was replaced.
         if (own === null || io !== own) return;
-        const now = entries[entries.length - 1].intersectionRatio;
-        if (!first) return observe(1);
+        if (!first) return again();
         first = false;
-        // The first report says how much of it shows: observed again at that ratio unless it is the one asked.
-        if (ratio <= 0 ? now > 0 : now !== ratio) return observe(now);
-        // Whole within its margin, yet placed apart (under a pixel, or smaller): measured again.
-        if (now === 1) {
-          const b = node.getBoundingClientRect();
-          if (b.x !== r.x || b.y !== r.y || b.width !== r.width || b.height !== r.height) observe(1);
+        const { intersectionRatio: now, rootBounds: b } = entries[entries.length - 1];
+        // Where the viewport is, by the margin given (a side it left nothing before does not say): it fitted within a quarter of a pixel, or not.
+        let fits = true;
+        if (b != null && tries < 3) {
+          const known = views.get(d) ?? off;
+          const seen = [b.top + margin[0], b.width > 0 ? b.right - margin[1] - right : known[1], b.height > 0 ? b.bottom - margin[2] - bottom : known[2], b.left + margin[3]];
+          fits = seen.every((v, i) => Math.abs(v - off[i]) <= 0.25);
+          if (!fits) views.set(d, seen);
         }
+        const at = node.getBoundingClientRect();
+        // On its way.
+        if (at.x !== r.x || at.y !== r.y || at.width !== w || at.height !== h) return observe(1, at);
+        // At rest: once more where the margin did not fit, or left out what shows elsewhere.
+        if (ratio <= 0 ? now > 0 && tries < 3 : !fits) {
+          tries++;
+          return observe(1, at);
+        }
+        // Else at as much of it as shows.
+        if (ratio > 0 && now !== ratio) observe(now, at);
       };
       try {
-        own = new Observer(heard, { root: d, rootMargin: margin, threshold });
+        own = new Observer(heard, { root: d, rootMargin, threshold });
       } catch {
         // A browser without a document root: the viewport's.
-        own = new Observer(heard, { rootMargin: margin, threshold });
+        own = new Observer(heard, { rootMargin, threshold });
       }
       io = own;
       own.observe(node);
     };
-    // Observed at once in the document, else once laid out; again at each new size.
+    /** Something changed: measured and observed anew. */
+    const again = () => {
+      tries = 0;
+      observe(1);
+    };
+    /** The viewport's size changed under its margin. */
+    const unfit = () => {
+      if (io !== null) again();
+    };
+    // Observed at once in the document, else once laid out; again at each new size, and at the viewport's (the window's, or as a scrollbar comes and goes).
     const unsized = sized(node, (/** @type {any} */ e) => {
-      if (io === null || e.width !== w || e.height !== h) observe(1);
+      if (io === null || e.width !== w || e.height !== h) again();
     });
+    const unwidened = sized(root, () => {
+      if (root.clientWidth !== wide) unfit();
+    });
+    win.addEventListener('resize', unfit);
     if (node.isConnected) observe(1);
     return () => {
       open = false;
       io?.disconnect();
       io = null;
       unsized();
+      unwidened();
+      win.removeEventListener('resize', unfit);
     };
   };
   /**

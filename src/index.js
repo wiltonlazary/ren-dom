@@ -186,6 +186,9 @@ const ACTIVE = { passive: false };
 /** The distinct styles a host keeps the state class of (ren-canv's caches keep as many). */
 const COMPOSED = 1024;
 
+/** An IntersectionObserver's root margin that takes in any place of a page: a whole number of px every browser's layout units hold. */
+const EVERYWHERE = '10000000px';
+
 /** A CSS property name (a custom one too): what a state rule may declare. */
 const PROPERTY = /^-{0,2}[a-zA-Z][-a-zA-Z0-9]*$/;
 /**
@@ -2827,9 +2830,11 @@ function make(document, options, mode) {
    * heard in the next rendering step; then the box is measured, told when
    * its place changed, and observed again where it now is. A box partly
    * clipped (by a Scroll, the viewport's edge) is observed at its ratio,
-   * heard when that grows or shrinks; one clipped whole waits until it shows
-   * again. It is observed at once when it is in the document, and again by
-   * a ResizeObserver when its size changes (or once it is laid out). Where the window has no IntersectionObserver
+   * heard when that grows or shrinks; one of which nothing shows there
+   * (clipped whole, or moved on before the first report) is observed
+   * everywhere until some of it does. It is observed at once when it is in
+   * the document, and again by a ResizeObserver when its size changes (or
+   * once it is laid out). Where the window has no IntersectionObserver
    * nothing is heard.
    * @param {any} node @param {(event: any) => void} handler
    */
@@ -2870,8 +2875,8 @@ function make(document, options, mode) {
       h = r.height;
       if (!open || w <= 0 || h <= 0) return;
       const root = d.documentElement;
-      const margin = `${-Math.floor(r.top)}px ${-Math.floor(root.clientWidth - r.right)}px ${-Math.floor(root.clientHeight - r.bottom)}px ${-Math.floor(r.left)}px`;
-      // Clipped: heard when more or less of it shows; clipped whole: when any shows.
+      const margin = ratio <= 0 ? EVERYWHERE : `${-Math.floor(r.top)}px ${-Math.floor(root.clientWidth - r.right)}px ${-Math.floor(root.clientHeight - r.bottom)}px ${-Math.floor(r.left)}px`;
+      // Clipped: heard when more or less of it shows; nothing of it there: when any shows, wherever.
       const threshold = ratio >= 1 ? [1] : ratio <= 0 ? [1e-7] : [ratio, Math.min(1, ratio + 1e-4)];
       let first = true;
       /** @type {any} */

@@ -409,11 +409,14 @@ margin leaves exactly the node's box (from the root's `clientWidth` and
 `clientHeight`), so any move changes its ratio in the next rendering step;
 the box is then measured, `{ type: 'move', x, y }` told when its place
 changed, and a new observer made where it went. A box partly clipped is
-observed at its ratio (a threshold on each side of it), one clipped whole
-until any of it shows; it is observed at once when in the document, and a
-ResizeObserver observes it again at each new size (or once it is laid out). A move under a pixel inside the margin is caught
-by comparing the box on the observer's first report. Without an
-IntersectionObserver nothing is heard.
+observed at its ratio (a threshold on each side of it). One of which
+nothing shows in its margin (clipped whole, or moved on before the
+observer's first report, as a scroll moves it) is observed everywhere
+until any of it shows. It is observed at once when in the document, and a
+ResizeObserver observes it again at each new size (or once it is laid
+out). A move under a pixel inside the margin is caught by comparing the
+box on the observer's first report. Without an IntersectionObserver
+nothing is heard.
 
 The viewport (ren-core's `$viewport` and `$media`, the host's `viewport`)
 is the window's `innerWidth` and `innerHeight`, as CSS media queries read
@@ -508,7 +511,8 @@ npm test           # declarations, tsc --checkJs --strict, the TypeScript consum
 - `test/moves.test.jsx` covers a node's moves (`$moves`) with stand-in
   observers: the root margin of its box, a move told once and observed
   again where it went, a stale report ignored, a clipped box at its ratio,
-  one clipped whole waiting, and the stop with its owner.
+  one clipped whole waiting, one that moves at every step, one scrolled
+  into view, and the stop with its owner.
 - `test/list.test.jsx` counts the reconciler's DOM mutations (a
   MutationObserver) on swap, reverse, shuffle, insert, remove, append,
   prepend, clear and replace, with owned and shared elements, fallbacks,

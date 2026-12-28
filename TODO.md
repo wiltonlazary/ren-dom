@@ -14,3 +14,7 @@
   Scroll that clips it, toward its hidden side (`moving` in
   `src/index.js`). An observer of the part that shows and one of the whole
   page, each at its ratio, would hear both.
+- **A scrollbar that changes sides is not told.** Where a page that turns
+  right to left takes its scrollbar to the left (Chrome), every box moves by
+  its width together with the viewport it is observed in, and `$moves` tells
+  nothing.

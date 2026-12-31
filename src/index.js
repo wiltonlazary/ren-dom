@@ -7,7 +7,7 @@
 // and events. Bindings write the DOM directly in the Render phase; there is
 // no virtual DOM and no diff beyond each property's previous value.
 
-import { mount, skeleton, Theme, COLORS, UNITLESS, focusables, argb, behaviorOf, EDIT, TEXT } from 'ren-core/host';
+import { mount, skeleton, Theme, COLORS, UNITLESS, focusables, argb, styled, behaviorOf, EDIT, TEXT } from 'ren-core/host';
 
 /** @typedef {import('ren-core/host').Host} Host */
 /** @typedef {import('ren-core/host').EditActions} EditActions */
@@ -486,6 +486,8 @@ const SHORT = Symbol('ren.short');
 /** The portable style of a primitive node, and the CSS properties it wrote. */
 const LOOK = Symbol('ren.look');
 const WROTE = Symbol('ren.wrote');
+/** The primitives that stand by their own insets in a node that left its parent (the `layout` option), for when it is back. */
+const KEPT = Symbol('ren.kept');
 /** A node's state class, as the host counts its users. */
 const HELD = Symbol('ren.held');
 /** The listener that tells a layout engine what is typed into an autosized Edit (the `layout` option). */
@@ -688,6 +690,8 @@ const container = (/** @type {string} */ role) => role === 'View' || role === 'L
 
 /** The box model's style names: a layout engine (the `layout` option) decides them, not CSS. */
 const PLACED = new Set(['position', 'top', 'right', 'bottom', 'left', 'inset', 'display', 'columns', 'rows', 'column', 'row', 'direction', 'margin', 'gap', 'columnGap', 'rowGap', 'width', 'height', 'minWidth', 'maxWidth', 'minHeight', 'maxHeight', 'aspectRatio', 'grow', 'shrink', 'align', 'self', 'justify']);
+/** Those that stay CSS on a primitive that stands by its own insets (a fixed one, an absolute top of a view). */
+const STANDING = new Set(['position', 'top', 'right', 'bottom', 'left', 'inset', 'margin']);
 /** The shorthand props of the box model, as PLACED. */
 const PLACED_SHORT = new Set(['layout', 'gap', 'height', 'width', 'min']);
 /** With a layout engine, every primitive sits at its box: its parent (or the view's container) is its containing block. */
@@ -725,13 +729,36 @@ const placed = (role, name) => PLACED_SHORT.has(name) || (name === 'wrap' && con
 /**
  * A style without the box model's names (the `layout` option), but
  * `display: 'contents'`: the element makes no box, so its children sit
- * against its parent's, where the engine places them.
- * @param {Record<string, any>} s @param {string} role
+ * against its parent's, where the engine places them; and, for one that
+ * stands by its own insets (`stands`), its position, insets and margin.
+ * @param {Record<string, any>} s @param {string} role @param {boolean} [stands]
  */
-function painted(s, role) {
+function painted(s, role, stands = false) {
   /** @type {Record<string, any>} */
   const out = {};
-  for (const key in s) if ((!PLACED.has(key) || (key === 'display' && s[key] === 'contents')) && !(key === 'wrap' && container(role))) out[key] = s[key];
+  for (const key in s) if ((!PLACED.has(key) || (key === 'display' && s[key] === 'contents') || (stands && STANDING.has(key))) && !(key === 'wrap' && container(role))) out[key] = s[key];
+  return out;
+}
+
+/**
+ * A style for a layout engine that does not know the `w` × `h` px its
+ * lengths are of (a primitive that stands by its own insets): its sizes in
+ * percent as px, and one it does not set between two insets as long as
+ * there is room between them, as CSS sizes both.
+ * @param {Record<string, any>} s @param {Record<string, any> | undefined} short its shorthand props @param {number} w @param {number} h
+ */
+function against(s, short, w, h) {
+  const p = /** @type {Record<string, any>} */ (/** @type {unknown} */ (styled(s)));
+  const out = { ...s };
+  /** @param {number | string} x @param {number} of */
+  const part = (x, of) => (typeof x === 'string' ? (parseFloat(x) / 100) * of : x || 0);
+  /** @param {number} of @param {string} size @param {string} min @param {string} max @param {string} a @param {string} b @param {string} ma @param {string} mb */
+  const axis = (of, size, min, max, a, b, ma, mb) => {
+    for (const name of [size, min, max]) if (typeof p[name] === 'string') out[name] = part(p[name], of);
+    if (p[size] !== p[size] && short?.[size] == null && p[a] === p[a] && p[b] === p[b]) out[size] = Math.max(0, of - part(p[a], of) - part(p[b], of) - part(p[ma], of) - part(p[mb], of));
+  };
+  axis(w, 'width', 'minWidth', 'maxWidth', 'left', 'right', 'marginLeft', 'marginRight');
+  axis(h, 'height', 'minHeight', 'maxHeight', 'top', 'bottom', 'marginTop', 'marginBottom');
   return out;
 }
 
@@ -2539,6 +2566,18 @@ function make(document, options, mode) {
   const boxes = new Map();
   /** @type {any} */
   let watcher = null;
+  /**
+   * The primitives that stand by their own insets (`stands`): the positioned element around each (null: the viewport,
+   * or the page's first screen), the size of it their lengths were taken from (NaN: not yet), and what stops watching it.
+   * @type {Map<any, { block: any, w: number, h: number, off: (() => void) | null }>}
+   */
+  const over = new Map();
+  /** Those of them whose style the flow takes again before it lays out. @type {Set<any>} */
+  const refit = new Set();
+  /** The items written again after it, their box the same or not. @type {Set<any>} */
+  const rewrite = new Set();
+  /** Stops watching the viewport for them. @type {(() => void) | null} */
+  let unviewed = null;
   /** The root's host element, container, and the stylesheet made for it. @type {any} */
   let element = null;
   /** @type {any} */
@@ -3296,8 +3335,11 @@ function make(document, options, mode) {
     const ring = s.ring === false ? 'false' : s.ring === 'inner' || s.ring === 'outer' ? s.ring : null;
     if (ring !== null) node.setAttribute('data-ren-ring', ring);
     else if (before !== undefined && before.ring !== undefined) node.removeAttribute('data-ren-ring');
-    const out = css(flow === null ? s : painted(s, role), role);
+    const standing = flow !== null && stands(node);
+    const out = css(flow === null ? s : painted(s, role, standing), role);
     const style = node.style;
+    // No longer where the engine placed it.
+    if (standing && !over.has(node)) style.left = style.top = '';
     /** @type {Record<string, string> | undefined} */
     const wrote = node[WROTE];
     if (wrote !== undefined)
@@ -3351,6 +3393,133 @@ function make(document, options, mode) {
       for (const name in short) {
         if ((name === 'layout' || s[SHORTHANDS[name]] == null) && !(flow !== null && placed(role, name))) primitive(node, role, name, short[name]);
       }
+    if (standing || (flow !== null && over.has(node))) settle(node);
+  };
+  /**
+   * Whether a primitive stands by its own insets in the browser, laid out
+   * by an engine or not: a fixed one, and an absolute one that is the top
+   * of a view (a portal's layer), whose containing block is the page's. The
+   * engine gives it its size.
+   * @param {any} node
+   */
+  const stands = node => {
+    const position = node[LOOK]?.position;
+    return position === 'fixed' || (position === 'absolute' && node.parentNode !== null && items.get(node.parentNode) === undefined);
+  };
+  /** After its style or its place changed: it stands by its insets now, or no longer. @param {any} node */
+  const settle = node => {
+    rewrite.add(items.get(node));
+    if (stands(node)) {
+      if (!over.has(node)) over.set(node, { block: null, w: NaN, h: NaN, off: null });
+      refit.add(node);
+      if (unviewed === null) {
+        const win = doc.defaultView;
+        const seen = () => {
+          for (const [n, held] of over) if (held.block === null && measured(held)) refit.add(n);
+          if (refit.size > 0) /** @type {any} */ (H).present();
+        };
+        win?.addEventListener('resize', seen);
+        const unsized = sized(doc.documentElement, seen);
+        unviewed = () => {
+          win?.removeEventListener('resize', seen);
+          unsized();
+        };
+      }
+      return;
+    }
+    letGo(node);
+    const parent = node.parentNode;
+    const top = parent !== null && items.get(parent) === undefined;
+    const f = /** @type {Arranger} */ (flow);
+    f.set(items.get(node), 'style', node[LOOK]);
+    if (top) f.island(items.get(node), widthOf(parent));
+    node.style.margin = '0';
+    node.style.position = top ? 'relative' : 'absolute';
+  };
+  /** @param {any} node */
+  const letGo = node => {
+    over.get(node)?.off?.();
+    over.delete(node);
+    refit.delete(node);
+    if (over.size > 0) return;
+    unviewed?.();
+    unviewed = null;
+  };
+  /** Takes the size its lengths are of again: true when it changed. @param {{ block: any, w: number, h: number }} held */
+  const measured = held => {
+    // A page in quirks mode has the viewport's size on its body.
+    const { clientWidth: w, clientHeight: h } = held.block ?? (doc.compatMode === 'BackCompat' ? doc.body : doc.documentElement);
+    if (w === held.w && h === held.h) return false;
+    held.w = w;
+    held.h = h;
+    return true;
+  };
+  /** Finds what a primitive stands in where it now is, and that one's size: true when it changed. @param {any} node */
+  const found = node => {
+    const held = over.get(node);
+    if (held === undefined) return false;
+    let block = null;
+    if (node[LOOK].position !== 'fixed')
+      for (let p = node.parentNode; p != null && block === null; p = p.parentNode ?? p.host)
+        if (p.nodeType === 1 && (doc.defaultView?.getComputedStyle(p).position || 'static') !== 'static') block = p;
+    if (block !== held.block) {
+      held.off?.();
+      held.block = block;
+      held.off =
+        block === null
+          ? null
+          : sized(block, () => {
+              if (!measured(held)) return;
+              refit.add(node);
+              /** @type {any} */ (H).present();
+            });
+    }
+    return measured(held);
+  };
+  /** Placed in a parent: by the engine, as `position`, or by its insets. @param {any} node @param {string} position */
+  const seat = (node, position) => {
+    const standing = stands(node);
+    if (standing !== over.has(node)) look(node, roles.get(node) ?? '', node[LOOK]);
+    else if (standing) {
+      // What it stands in may be another.
+      /** @type {any} */ (over.get(node)).w = NaN;
+      refit.add(node);
+    }
+    if (!standing) node.style.position = position;
+  };
+  /**
+   * Writes an item's box on its element: where the engine placed it, or its
+   * size alone where it stands by its insets. A fixed one in another
+   * primitive without an inset along an axis stays where the engine would
+   * place it, by its margin from the corner CSS starts it at (its parent's
+   * content box, the right one right to left).
+   * @param {any} item
+   */
+  const write = item => {
+    const el = elements.get(item);
+    if (el === undefined) return;
+    const f = /** @type {Arranger} */ (flow);
+    const style = el.style;
+    style.width = `${item.w}px`;
+    style.height = `${item.h}px`;
+    if (!over.has(el)) {
+      const [x, y] = f.offset(item);
+      style.left = `${x}px`;
+      style.top = `${y}px`;
+      return;
+    }
+    const s = el[LOOK];
+    let parent = el.parentNode;
+    if (s.inset != null || parent === null || items.get(parent) === undefined) return;
+    const across = s.left == null && s.right == null;
+    const down = s.top == null && s.bottom == null;
+    if (!across && !down) return;
+    while (parent.style?.display === 'contents') parent = parent.parentNode;
+    const cs = doc.defaultView.getComputedStyle(parent);
+    const [x, y] = f.offset(item);
+    if (across && cs.direction === 'rtl') style.marginRight = `${parent.clientWidth - (parseFloat(cs.paddingRight) || 0) - x - item.w}px`;
+    else if (across) style.marginLeft = `${x - (parseFloat(cs.paddingLeft) || 0)}px`;
+    if (down) style.marginTop = `${y - (parseFloat(cs.paddingTop) || 0)}px`;
   };
   /** The width a view's top is laid out at: its container's content width. @param {any} parent */
   const widthOf = parent => {
@@ -3369,6 +3538,11 @@ function make(document, options, mode) {
     const f = /** @type {Arranger} */ (flow);
     const up = items.get(parent);
     let item = items.get(child);
+    const kept = child[KEPT];
+    if (kept !== undefined) {
+      child[KEPT] = undefined;
+      for (const node of kept) if (node !== child && stands(node)) settle(node);
+    }
     if (up !== undefined) {
       if (item === undefined) {
         if (child.nodeType !== 3) return;
@@ -3378,12 +3552,12 @@ function make(document, options, mode) {
       let next = before;
       while (next != null && items.get(next) === undefined) next = next.nextSibling;
       f.insert(up, item, next == null ? null : items.get(next));
-      if (child.style !== undefined && roles.has(child)) child.style.position = 'absolute';
+      if (child.style !== undefined && roles.has(child)) seat(child, 'absolute');
       return;
     }
     if (item === undefined || !roles.has(child)) return;
     f.island(item, widthOf(parent));
-    child.style.position = 'relative';
+    seat(child, 'relative');
     let set = tops.get(parent);
     if (set === undefined) {
       tops.set(parent, (set = new Set()));
@@ -3396,7 +3570,10 @@ function make(document, options, mode) {
             const within = parent === undefined ? undefined : tops.get(parent);
             if (within === undefined) continue;
             const width = widthOf(parent);
-            for (const top of within) f.island(items.get(top), width);
+            for (const top of within) {
+              if (!over.has(top)) f.island(items.get(top), width);
+              else if (found(top)) refit.add(top);
+            }
           }
           /** @type {any} */ (H).present();
         });
@@ -3408,6 +3585,11 @@ function make(document, options, mode) {
   /** A node leaves its parent: its item leaves the flow. @param {any} parent @param {any} child */
   const unplace = (parent, child) => {
     const f = /** @type {Arranger} */ (flow);
+    if (over.size > 0) {
+      const kept = [...over.keys()].filter(node => child.contains(node));
+      if (kept.length > 0) child[KEPT] = kept;
+      for (const node of kept) letGo(node);
+    }
     const item = items.get(child);
     if (item === undefined) return;
     const up = items.get(parent);
@@ -3445,6 +3627,7 @@ function make(document, options, mode) {
       flow.set(items.get(node), name, value);
       if (placed(role, name)) {
         (node[SHORT] ??= {})[name] = value;
+        if (over.has(node)) refit.add(node);
         return;
       }
     }
@@ -4045,18 +4228,24 @@ function make(document, options, mode) {
     // Every primitive needs its item: templates are built through the host
     // calls, not cloned.
     delete H.clone;
-    H.present = () => flow.arrange(moved => {
-      for (const item of moved) {
-        const el = elements.get(item);
-        if (el === undefined) continue;
-        const [x, y] = flow.offset(item);
-        const style = el.style;
-        style.left = `${x}px`;
-        style.top = `${y}px`;
-        style.width = `${item.w}px`;
-        style.height = `${item.h}px`;
+    H.present = () => {
+      for (const node of refit) {
+        const held = /** @type {{ w: number, h: number }} */ (over.get(node));
+        if (held.w !== held.w) found(node);
+        const item = items.get(node);
+        flow.set(item, 'style', against(node[LOOK], node[SHORT], held.w, held.h));
+        if (tops.get(node.parentNode)?.has(node)) flow.island(item, held.w);
       }
-    });
+      refit.clear();
+      flow.arrange(moved => {
+        for (const item of moved) {
+          rewrite.delete(item);
+          write(item);
+        }
+        for (const item of rewrite) write(item);
+        rewrite.clear();
+      });
+    };
   }
   return H;
 }

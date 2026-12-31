@@ -262,8 +262,15 @@ const dom = $dom(document, { layout: new Flow(fonts) });
   (`position: absolute`, `left`, `top`, `width`, `height`). The top of a view
   keeps its place in the page (`position: relative`) and takes its
   container's content width, followed with a ResizeObserver.
+- What lies over the page stands by its own insets, in CSS: a `fixed`
+  primitive, and an `absolute` one that is the top of a view (a Portal's
+  layer), get their `position`, insets and margin written, and only their
+  `width` and `height` from the engine. The engine is given their percent
+  sizes, and a size left open between two insets, in px of what they stand
+  in (the viewport, or for an absolute one the positioned element around
+  it), again as that changes size.
 - The box model is the engine's: sizes, minimums and maximums, margins,
-  gaps, flex and grid, the position and insets are not written as CSS
+  gaps, flex and grid, the other positions and insets are not written as CSS
   (`zIndex` is) (state styles keep only their
   paint). Padding, borders, paint and text stay CSS, and the browser still
   draws and wraps the text.
@@ -580,7 +587,8 @@ npm test           # declarations, tsc --checkJs --strict, the TypeScript consum
   Ctrl or Cmd+A, and nested roots.
 - `test/layout.test.jsx` covers the `layout` option: each primitive at the
   box a ren-canv Document computes for the same view, changes moving only
-  what moved.
+  what moved, and fixed primitives and portals' layers at their own insets,
+  as large as the viewport or the element they stand in makes them.
 - `test/flow.test.jsx` covers flow control: Sequence, Times and For's
   keying modes.
 - `test/transition.test.jsx` covers no tearing: stale content stays

@@ -10,7 +10,7 @@ import { describe, it, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { Window as HappyWindow } from 'happy-dom';
 import { $signal, $read, $write } from 'rrx-core';
-import { Root, $dispose, View, Label, Action, Edit, Show, $active } from 'ren-core';
+import { Root, $dispose, View, Label, Action, Edit, Show, Portal, $active } from 'ren-core';
 import { mount } from 'ren-core/host';
 import { Document, Flow, render as draw, loadLayout, remoteLayout, serveLayout } from 'ren-canv';
 import { $dom, $shadow } from 'ren-dom';
@@ -186,6 +186,162 @@ describe('ren dom laid out by a layout engine', () => {
     // The first child at the right of the content box, in the padding box: 394 wide (its margins 3) less its borders (2) and padding (10), less its 15.
     assert.deepEqual(placed(container)[1], [365, 10, 15, 20]);
     doc.close();
+    flow.close();
+  });
+
+  /** A page 400 px wide in a viewport of 1000 × 600, that tells its sizes when asked to. */
+  const paged = () => {
+    const made = setup();
+    const view = { width: 1000, height: 600 };
+    const html = made.document.documentElement;
+    Object.defineProperty(html, 'clientWidth', { get: () => view.width });
+    Object.defineProperty(html, 'clientHeight', { get: () => view.height });
+    Object.defineProperty(made.document.body, 'clientWidth', { get: () => view.width });
+    const flow = new Flow(mono);
+    return { ...made, view, flow, resize: () => made.window.dispatchEvent(new made.window.Event('resize')) };
+  };
+  /** What an element's own CSS says of where it stands. @param {any} el @param {string[]} names */
+  const said = (el, ...names) => names.map(name => el.style.getPropertyValue(name));
+
+  it('leaves a fixed box to its insets, its size the engine\'s, against the viewport', () => {
+    const { document, container, flow, view, resize } = paged();
+    /** @type {any} */ let app = null;
+    const stop = mount($dom(document, { layout: flow }), () => {
+      const R = $active();
+      app = { look: $signal(R, /** @type {any} */ ({ position: 'fixed', right: 16, bottom: 24, width: 300, maxWidth: '20%', padding: 10 })) };
+      return (
+        <View style={{ fontSize: 10, lineHeight: 2 }}>
+          <Label text="page" />
+          <View data-pin style={() => $read(app.look)}><Label data-in text="pinned" /></View>
+          <View data-bar style={{ position: 'fixed', left: 10, right: '5%', top: 0, margin: [2, 3, 0, 7], direction: 'row' }}><View data-fill style={{ grow: 1, height: 5 }} /></View>
+        </View>
+      );
+    }, container);
+    const [pin, inside, bar, fill, top] = ['[data-pin]', '[data-in]', '[data-bar]', '[data-fill]', '[data-ren]'].map(q => /** @type {any} */ (container.querySelector(q)));
+    assert.deepEqual(said(pin, 'position', 'right', 'bottom', 'left', 'top'), ['fixed', '16px', '24px', '', '']);
+    assert.deepEqual(said(pin, 'width', 'height'), ['200px', '40px'], 'its percent of the viewport');
+    assert.deepEqual(placed(container)[3], [10, 10, 180, 20], 'what it holds is placed in it');
+    assert.equal(inside.style.position, 'absolute');
+    assert.deepEqual(said(bar, 'position', 'left', 'right', 'top', 'margin-top', 'margin-left'), ['fixed', '10px', '5%', '0px', '2px', '7px']);
+    assert.equal(bar.style.width, '930px', 'as long as there is room between its insets and margins');
+    assert.equal(fill.style.width, '930px');
+    assert.equal(top.style.height, '20px', 'the page is no longer for them');
+    // The window grows.
+    view.width = 2000;
+    resize();
+    assert.deepEqual([pin.style.width, bar.style.width, fill.style.width], ['300px', '1880px', '1880px']);
+    // In the flow again, then an absolute box, then fixed at another corner.
+    $write(app.look, { width: 50, height: 30 });
+    assert.deepEqual(said(pin, 'position', 'left', 'top', 'right', 'bottom', 'width'), ['absolute', '0px', '20px', '', '', '50px']);
+    $write(app.look, { position: 'absolute', right: 0, top: 5, width: 50, height: 30 });
+    assert.deepEqual(said(pin, 'position', 'left', 'top', 'right', 'width'), ['absolute', '350px', '5px', '', '50px']);
+    $write(app.look, { position: 'fixed', left: 1, top: 2, width: '50%', height: '50%' });
+    assert.deepEqual(said(pin, 'position', 'left', 'top', 'right', 'width', 'height'), ['fixed', '1px', '2px', '', '1000px', '300px']);
+    stop();
+    view.width = 500;
+    resize();
+    assert.equal(pin.style.width, '1000px', 'closed, it follows the window no more');
+    flow.close();
+  });
+
+  it('leaves a fixed box without an inset along an axis where the engine places it', () => {
+    const { document, container, flow } = paged();
+    const stop = mount($dom(document, { layout: flow }), () => (
+      <View style={{ fontSize: 10, lineHeight: 2, padding: 12 }}>
+        <Label text="page" />
+        <View data-pin style={{ position: 'fixed', right: 16, width: 30, height: 10 }} />
+      </View>
+    ), container);
+    const pin = container.querySelector('[data-pin]');
+    // CSS starts it at its parent's content box: a margin takes it where it would flow, for a canvas's own place of it.
+    const doc = new Document(mono, { width: 400, height: 600 });
+    draw(() => (
+      <View style={{ fontSize: 10, lineHeight: 2, padding: 12 }}>
+        <Label text="page" />
+        <View style={{ position: 'fixed', right: 16, width: 30, height: 10 }} />
+      </View>
+    ), doc);
+    doc.present();
+    const y = /** @type {any} */ (doc.root.first?.last).y;
+    const pad = parseFloat(document.defaultView?.getComputedStyle(/** @type {any} */ (container.querySelector('[data-ren]'))).paddingTop ?? '');
+    assert.equal(pad + parseFloat(pin.style.marginTop), y);
+    assert.deepEqual(said(pin, 'top', 'right', 'width'), ['', '16px', '30px']);
+    stop();
+    doc.close();
+    flow.close();
+  });
+
+  it('lays a portal\'s layer over what it stands in, and a view\'s absolute top by its insets', () => {
+    const { document, container, flow, view, resize } = paged();
+    const frame = document.createElement('div');
+    frame.style.position = 'relative';
+    const size = { width: 300, height: 200 };
+    Object.defineProperty(frame, 'clientWidth', { get: () => size.width });
+    Object.defineProperty(frame, 'clientHeight', { get: () => size.height });
+    const inner = document.createElement('div');
+    frame.appendChild(inner);
+    document.body.appendChild(frame);
+    const sheet = (/** @type {any} */ props) => (
+      <View {...props} style={{ position: 'absolute', inset: 0, align: 'center', justify: 'center', direction: 'row' }}>
+        <View style={{ width: 100, height: 50 }} />
+      </View>
+    );
+    /** @type {any} */ let open = null;
+    const stop = mount($dom(document, { layout: flow }), () => {
+      open = $signal($active(), true);
+      return (
+        <View style={{ height: 900 }}>
+          <Portal>{sheet({ 'data-page': true })}</Portal>
+          <Portal into={inner}>{sheet({ 'data-frame': true })}</Portal>
+          <Portal><Show when={() => $read(open)}><View data-note style={{ position: 'absolute', left: 30, top: 40, fontSize: 10, lineHeight: 2 }}><Label text="note" /></View></Show></Portal>
+          <Portal><View data-flow style={{ height: 10 }} /></Portal>
+        </View>
+      );
+    }, container);
+    const at = (/** @type {string} */ name) => /** @type {any} */ (document.querySelector(`[data-${name}]`));
+    const [page, framed] = [at('page'), at('frame')];
+    assert.equal(page.parentNode, document.body);
+    for (const el of [page, framed]) assert.deepEqual(said(el, 'position', 'left', 'top', 'right', 'bottom'), ['absolute', '0px', '0px', '0px', '0px']);
+    assert.deepEqual(said(page, 'width', 'height'), ['1000px', '600px']);
+    assert.deepEqual(said(page.firstChild, 'left', 'top'), ['450px', '275px'], 'its content centered in it');
+    assert.deepEqual(said(framed, 'width', 'height'), ['300px', '200px'], 'the positioned element around it');
+    assert.deepEqual(said(framed.firstChild, 'left', 'top'), ['100px', '75px']);
+    assert.deepEqual(said(at('note'), 'position', 'left', 'top', 'width', 'height'), ['absolute', '30px', '40px', '20px', '20px']);
+    assert.deepEqual(said(at('flow'), 'position', 'width'), ['relative', '1000px'], 'one without a position stays in the page');
+    view.height = 400;
+    resize();
+    assert.equal(page.firstChild.style.top, '175px');
+    // Closed and opened again.
+    $write(open, false);
+    assert.equal(at('note'), null);
+    $write(open, true);
+    assert.deepEqual(said(at('note'), 'position', 'left', 'top', 'width'), ['absolute', '30px', '40px', '20px']);
+    stop();
+    flow.close();
+  });
+
+  it('keeps to its insets a fixed box in a row that leaves and comes back', () => {
+    const { document, container, flow, view, resize } = paged();
+    const H = $dom(document, { layout: flow });
+    /** @type {any} */ let row = null;
+    const stop = mount(H, () => (
+      <View>
+        <View ref={(/** @type {any} */ n) => (row = n)}><View data-pin style={{ position: 'fixed', top: 0, left: 0, width: '100%', height: 5 }} /></View>
+      </View>
+    ), container);
+    const pin = row.firstChild;
+    const parent = row.parentNode;
+    H.remove(parent, row);
+    view.width = 700;
+    resize();
+    assert.equal(pin.style.width, '1000px');
+    H.insert(parent, row, null);
+    /** @type {any} */ (H).present();
+    assert.deepEqual(said(pin, 'position', 'top', 'left', 'width'), ['fixed', '0px', '0px', '700px']);
+    view.width = 800;
+    resize();
+    assert.equal(pin.style.width, '800px', 'and follows the window');
+    stop();
     flow.close();
   });
 

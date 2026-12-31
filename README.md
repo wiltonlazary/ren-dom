@@ -302,8 +302,9 @@ context), kept on the node beside the handler, so binding a handler
 allocates nothing. A delegated handler runs after native
 listeners on its ancestors below the root, and an event dispatched on a node
 outside the root (or that does not bubble) does not reach it. `prevent`
-cancels default actions synchronously (ren-core event names, or true for press
-and submit).
+cancels default actions synchronously: ren-core event names, true for press
+and submit, or `key:<key>` for one key (`key:ArrowDown`, `key:Space`)
+without Ctrl, Cmd or Alt.
 
 The browser sends no focusout for an element removed or hidden while
 focused. When ren-dom removes (a region, a row, a clear) or hides (`hidden`)

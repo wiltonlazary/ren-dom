@@ -376,6 +376,38 @@ describe('ren-core worker mode (DOM)', () => {
     assert.equal(t.remote.querySelector('form').hasAttribute('prevent'), false, 'prevent is not an attribute');
   });
 
+  it('cancels the keys prevent names, plain or shifted, in both modes, as they change', { timeout: 30000 }, async () => {
+    const t = pair(root => {
+      const open = $signal(root, false);
+      return {
+        open,
+        view: () => (
+          <View prevent={() => ($read(open) ? ['contextmenu', 'key:ArrowDown', 'key:Space'] : 'key:ArrowDown')}>
+            <Action label="in it" />
+          </View>
+        ),
+      };
+    });
+    await t.same('initial');
+    /** The keys cancelled among some pressed on the Action in the View. @param {any} container @param {Record<string, any>} [more] */
+    const kept = (container, more) =>
+      ['ArrowDown', 'ArrowUp', ' ', 'Enter'].filter(key => {
+        const event = new t.window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...more });
+        container.querySelector('button').dispatchEvent(event);
+        return event.defaultPrevented;
+      });
+    for (const container of [t.direct, t.remote]) {
+      assert.deepEqual(kept(container), ['ArrowDown'], 'the one named');
+      assert.deepEqual(kept(container, { shiftKey: true }), ['ArrowDown'], 'shifted too');
+      for (const chord of ['ctrlKey', 'metaKey', 'altKey']) assert.deepEqual(kept(container, { [chord]: true }), [], `${chord}: the browser's`);
+      assert.deepEqual(kept(container, { isComposing: true }), [], "an input method's own");
+    }
+    $write(t.left.open, true);
+    $write(t.right.open, true);
+    await t.same('open');
+    for (const container of [t.direct, t.remote]) assert.deepEqual(kept(container), ['ArrowDown', ' '], 'a list, and Space by its name');
+  });
+
   it('publishes deferred work behind urgent work, in budgeted slices, in a valid order', { timeout: 30000 }, async () => {
     const t = pair(root => {
       const items = $signal(root, []);

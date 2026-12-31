@@ -2341,7 +2341,7 @@ function eventOf(role, name) {
 
 /**
  * The ren-core event names `prevent` names: a string of names, a list, or true
- * for press and submit.
+ * for press and submit; `key:<key>` names one key (`key:ArrowDown`, `key:Space`).
  * @param {any} value
  * @returns {string[]}
  */
@@ -2513,29 +2513,31 @@ function make(document, options, mode) {
   const blocks = new WeakMap();
   /**
    * `prevent`: default actions to cancel synchronously, before any handler
-   * (and before the event leaves for a worker). An Edit's submit cancels only Enter.
+   * (and before the event leaves for a worker). An Edit's submit cancels only
+   * Enter; a key named cancels its own press, not one with Ctrl, Cmd or Alt
+   * (the browser's) nor an input method's.
    * @param {any} node @param {any} value
    */
   const prevent = (node, value) => {
     const old = blocks.get(node);
     if (old !== undefined) for (const remove of old) remove();
     const role = roles.get(node) ?? '';
-    const names = preventions(value);
+    const all = preventions(value);
+    const names = all.filter(name => !name.startsWith('key:'));
+    const keys = all.length === names.length ? null : new Set(all.filter(name => name.startsWith('key:')).map(name => name.slice(4)));
     if (names.includes('contextmenu')) node[MENU] = true;
     else if (node[MENU] === true) node[MENU] = false;
-    blocks.set(
-      node,
-      names.map(name => {
-        const event = eventOf(role, name);
-        /** @param {any} e */
-        const listener = e => {
-          if (role === 'Edit' && name === 'submit' && e.key !== 'Enter') return;
-          e.preventDefault();
-        };
-        node.addEventListener(event, listener, activeFor(event));
-        return () => node.removeEventListener(event, listener);
-      }),
-    );
+    /** @param {string} event @param {(e: any) => boolean} when */
+    const cancel = (event, when) => {
+      const listener = (/** @type {any} */ e) => {
+        if (when(e)) e.preventDefault();
+      };
+      node.addEventListener(event, listener, activeFor(event));
+      return () => node.removeEventListener(event, listener);
+    };
+    const added = names.map(name => cancel(eventOf(role, name), e => role !== 'Edit' || name !== 'submit' || e.key === 'Enter'));
+    if (keys !== null) added.push(cancel('keydown', e => !e.ctrlKey && !e.metaKey && !e.altKey && !e.isComposing && keys.has(e.key === ' ' ? 'Space' : e.key)));
+    blocks.set(node, added);
   };
   // Delegation: the handler of each delegated event type sits on its node
   // under this host's own key, so a nested root (another host) never runs

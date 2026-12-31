@@ -11,7 +11,7 @@ import { Worker } from 'node:worker_threads';
 import { Window as HappyWindow } from 'happy-dom';
 import { $root, $signal, $read, $write, $flush, $stats, $cleanup, $owner, $task, $defer, $batch } from 'rrx-core';
 import { Show, For, Choose, When, Portal, Pending, Recover, Render, $active, View, Layout, Label, Edit, Action } from 'ren-core';
-import { render, $dom } from 'ren-dom';
+import { render, $dom, $shadow } from 'ren-dom';
 import { serve } from 'ren-core/worker';
 import { connect } from 'ren-core/remote';
 
@@ -583,6 +583,175 @@ describe('ren-core worker mode (DOM)', () => {
       assert.equal(total.deferred, total.records, `${name}: every record crossed in the low lane`);
       assert.equal(t.session.counters.promotions, promotions, `${name}: nothing promoted`);
     }
+  });
+
+  /** The browser's own sheet, as far as `dir` goes (happy-dom has none). @param {any} document */
+  const directed = document => {
+    const sheet = document.createElement('style');
+    sheet.textContent = '[dir="rtl"] { direction: rtl } [dir="ltr"] { direction: ltr }';
+    document.head.appendChild(sheet);
+  };
+
+  it('tells the worker which way what a key is heard on reads', { timeout: 30000 }, async () => {
+    const t = pair(root => {
+      const way = $signal(root, 'rtl');
+      /** @type {any[]} */
+      const heard = [];
+      const key = (/** @type {string} */ name) => (/** @type {any} */ e) => heard.push([name, e.key, e.rtl]);
+      return {
+        way,
+        heard,
+        view: () => (
+          <View dir={() => $read(way)}>
+            <View data-row onKey={key('row')}><input data-in onKeyDown={key('in')} /></View>
+            <View dir="ltr"><input data-out onKeyDown={key('out')} /></View>
+          </View>
+        ),
+      };
+    });
+    directed(t.document);
+    await t.same('initial');
+    const press = async (/** @type {string} */ at, /** @type {string} */ key) => {
+      t.right.heard.length = 0;
+      t.remote.querySelector(`[data-${at}]`).dispatchEvent(new t.window.KeyboardEvent('keydown', { key, bubbles: true }));
+      await t.connection.idle();
+      return t.right.heard;
+    };
+    assert.deepEqual(await press('in', 'ArrowLeft'), [['in', 'ArrowLeft', true], ['row', 'ArrowLeft', true]]);
+    assert.deepEqual(await press('out', 'ArrowRight'), [['out', 'ArrowRight', false]], 'a dir nearer to it wins');
+    assert.deepEqual(await press('in', 'a'), [['in', 'a', undefined], ['row', 'a', undefined]], 'the arrows along a row only');
+    $write(t.right.way, 'ltr');
+    await t.connection.idle();
+    assert.deepEqual(await press('in', 'ArrowRight'), [['in', 'ArrowRight', false], ['row', 'ArrowRight', false]]);
+  });
+
+  it('says which way a node reads: an element, a shadow root by its host, and none without a view', () => {
+    const { window, document, remote } = setup();
+    directed(document);
+    const H = /** @type {any} */ ($dom(document));
+    assert.equal(H.rtl(remote), false);
+    remote.setAttribute('dir', 'rtl');
+    const inner = document.createElement('p');
+    remote.appendChild(inner);
+    assert.equal(H.rtl(remote), true);
+    assert.equal(H.rtl(inner), true, 'by what is around it');
+    const text = document.createTextNode('text');
+    inner.appendChild(text);
+    assert.equal(H.rtl(text), true);
+    assert.equal(H.rtl(remote.attachShadow({ mode: 'open' })), true);
+    const apart = new window.DOMParser().parseFromString('<p dir="rtl"></p>', 'text/html');
+    assert.equal(H.rtl(apart.querySelector('p')), false);
+    assert.equal(typeof /** @type {any} */ ($shadow({ document })).rtl, 'function');
+  });
+
+  it('moves the focus a worker asks for, and tells the worker the one the user moved', { timeout: 30000 }, async () => {
+    const t = pair(() => {
+      /** @type {Record<string, any>} */
+      const refs = {};
+      return {
+        refs,
+        view: () => (
+          <View>
+            <Edit ref={n => (refs.field = n)} />
+            <Action text="Go" ref={n => (refs.go = n)} />
+            <Portal><Action data-far text="Far" ref={n => (refs.far = n)} /></Portal>
+          </View>
+        ),
+      };
+    });
+    await t.connection.idle();
+    const { field, go, far } = t.right.refs;
+    const active = () => field.getRootNode().activeElement;
+    const input = t.remote.querySelector('input');
+    const button = t.remote.querySelector('button');
+    /** @type {any[]} */
+    const asked = [];
+    for (const el of [input, button]) {
+      const focus = el.focus;
+      el.focus = (/** @type {any} */ options) => {
+        asked.push([el.localName, options?.preventScroll === true]);
+        focus.call(el, options);
+      };
+    }
+    assert.equal(active(), null);
+    field.focus();
+    await t.connection.idle();
+    assert.equal(t.document.activeElement, input);
+    assert.equal(active(), field);
+    go.focus({ preventScroll: true });
+    await t.connection.idle();
+    assert.equal(t.document.activeElement, button);
+    assert.deepEqual(asked, [['input', false], ['button', true]]);
+    go.blur();
+    await t.connection.idle();
+    assert.equal(t.document.activeElement, t.document.body);
+    assert.equal(active(), null);
+    // The user's own, with no handler in the view: a focus told by itself, its Portal's too.
+    const follow = async (/** @type {any} */ el, /** @type {any} */ handle) => {
+      el.focus();
+      for (let i = 0; i < 20 && active() !== handle; i++) await t.connection.idle();
+      assert.equal(active(), handle);
+    };
+    await follow(input, field);
+    // The worker's Portal is the later of the two in the body.
+    const fars = t.document.querySelectorAll('[data-far]');
+    assert.equal(fars.length, 2);
+    await follow(fars[1], far);
+    await follow(button, go);
+    button.blur();
+    for (let i = 0; i < 20 && active() !== null; i++) await t.connection.idle();
+    assert.equal(active(), null);
+  });
+
+  it('gives a pointer its node\'s box in the worker, and keeps the pointer on it', { timeout: 30000 }, async () => {
+    const t = pair(() => {
+      /** @type {any[]} */
+      const heard = [];
+      return {
+        heard,
+        view: () => (
+          <View>
+            <View
+              data-grip
+              onPointerDown={(/** @type {any} */ e) => {
+                const b = e.currentTarget.getBoundingClientRect();
+                heard.push(['down', b.x, b.y, b.width, b.height, e.x - b.x]);
+                e.currentTarget.setPointerCapture(e.pointerId);
+              }}
+              onPointerMove={(/** @type {any} */ e) => heard.push(['move', e.x, e.currentTarget.hasPointerCapture(e.pointerId)])}
+              onPointerCancel={() => heard.push(['cancel'])}
+            />
+          </View>
+        ),
+      };
+    });
+    await t.connection.idle();
+    const grip = t.remote.querySelector('[data-grip]');
+    grip.getBoundingClientRect = () => ({ x: 10, y: 20, left: 10, top: 20, right: 110, bottom: 60, width: 100, height: 40 });
+    /** The pointers down, and those kept on it, as the browser has them. */
+    const down = new Set([5]);
+    const kept = new Set();
+    grip.setPointerCapture = (/** @type {number} */ id) => {
+      if (!down.has(id)) throw new Error('NotFoundError');
+      kept.add(id);
+    };
+    grip.hasPointerCapture = (/** @type {number} */ id) => kept.has(id);
+    const send = (/** @type {string} */ type, /** @type {number} */ x, pointerId = 5) => grip.dispatchEvent(new t.window.PointerEvent(type, { bubbles: true, clientX: x, clientY: 30, pointerId, pointerType: 'mouse', isPrimary: true, button: 0, buttons: 1 }));
+    send('pointerdown', 25);
+    await t.connection.idle();
+    assert.deepEqual(t.right.heard, [['down', 10, 20, 100, 40, 15]]);
+    assert.deepEqual([...kept], [5]);
+    send('pointermove', 400);
+    await t.connection.idle();
+    assert.deepEqual(t.right.heard.at(-1), ['move', 400, true]);
+    // A press let go elsewhere before the ask came ends.
+    kept.clear();
+    down.clear();
+    send('pointerdown', 25);
+    await t.connection.idle();
+    for (let i = 0; i < 20 && t.right.heard.at(-1)[0] !== 'cancel'; i++) await t.connection.idle();
+    assert.deepEqual(t.right.heard.at(-1), ['cancel']);
+    assert.equal(kept.size, 0);
   });
 
   it('delivers posts in their lane and messages back', { timeout: 30000 }, async () => {

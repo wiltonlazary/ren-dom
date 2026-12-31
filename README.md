@@ -428,6 +428,10 @@ them, with its `prefers-color-scheme: dark` and `prefers-reduced-motion:
 reduce` from `matchMedia`; the host listens to the window's `resize` and
 those queries' `change` only while a view reads it.
 
+Which way a node reads (the host's `rtl(node)`) is its computed
+`direction`, a shadow root's its host's; false in a document without a
+window. ren-core's worker mode tells it with the arrow keys (`Input.rtl`).
+
 ## Text actions
 
 What an application's own menus do to text (ren-core's `EDIT`, `TEXT`,
@@ -548,7 +552,9 @@ npm test           # declarations, tsc --checkJs --strict, the TypeScript consum
 - `test/remote.test.jsx` and `test/mailbox.test.jsx` render the same
   components direct and in worker mode (over a MessageChannel, and once in a
   worker_threads Worker) and compare the DOM after every step, with the
-  shared mailbox.
+  shared mailbox;
+  and what crosses for a worker's nodes: the way a key's row reads, the
+  focus asked for and the user's own, a pointer's box and its capture.
 - `test/style.test.jsx` covers the portable style on the DOM: ren-core's
   vocabulary written as CSS, the box model's defaults on every primitive,
   state styles as classes, and the shorthand props a style overrides.

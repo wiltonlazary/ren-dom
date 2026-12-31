@@ -3919,6 +3919,12 @@ function make(document, options, mode) {
       still?.removeEventListener?.('change', tell);
     };
   };
+  // Whether what a node holds reads right to left, by the `dir` or the CSS around it (a shadow root as its host): a
+  // worker's handlers are told with the arrow keys. False in a document without a window.
+  H.rtl = (/** @type {any} */ node) => {
+    const el = node.nodeType === 1 ? node : node.host ?? node.parentElement;
+    return el?.ownerDocument.defaultView?.getComputedStyle(el).direction === 'rtl';
+  };
   // A new theme at once: the root's host element gets its tokens, so
   // everything inside follows (as with any custom property); the view and
   // all state stay.

@@ -8,7 +8,3 @@
   `src/index.js`): a Modal and a Drawer open a page's height too low, below
   the window, where scrolling does not reach, and an ActionBar stands at the
   page's bottom.
-- **A scrollbar that changes sides is not told.** Where a page that turns
-  right to left takes its scrollbar to the left (Chrome), every box moves by
-  its width together with the viewport it is observed in, and `$moves` tells
-  nothing.

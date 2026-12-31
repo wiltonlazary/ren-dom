@@ -217,11 +217,16 @@ describe('ren dom moves', () => {
     let target = null;
     /** @type {number[]} */
     const heard = [];
+    /** @type {number[]} */
+    const across = [];
     const Follow = () => {
-      $moves(target, e => heard.push(e.y));
+      $moves(target, e => {
+        heard.push(e.y);
+        across.push(e.x);
+      });
       return <View />;
     };
-    render(() => (
+    const stop = render(() => (
       <View>
         <View ref={n => (target = n)} />
         <Follow />
@@ -229,7 +234,7 @@ describe('ren dom moves', () => {
     ), container);
     target.getBoundingClientRect = () => ({ ...box, left: box.x, top: box.y, right: box.x + box.width, bottom: box.y + box.height });
     sizes[0].report();
-    return { window, document, made, sizes, client, heard };
+    return { window, document, made, sizes, client, heard, across, stop };
   };
 
   it('keeps up with a box that moves on by more than its size at every step, and hears it move once it rests', () => {
@@ -403,6 +408,40 @@ describe('ren dom moves', () => {
       assert.equal(heard.at(-1), box.y, `${steps} steps`);
       assert.equal(new Set(heard).size, heard.length, 'each place told once');
     }
+  });
+
+  it('hears a page that turns right to left take its scrollbar to the other side, by whatever turns it', async () => {
+    const box = { x: 100, y: 50, width: 20, height: 20 };
+    const f = follow(box);
+    const places = [];
+    const { documentElement: html, body } = f.document;
+    for (let i = 0; i < 4; i++) step(f.made, box, OPEN);
+    // The scrollbar comes to the left (and goes back): the box and the viewport move by its width together, so no observer reports.
+    for (const [element, way] of /** @type {const} */ ([[html, 'rtl'], [html, 'ltr'], [body, 'rtl'], [body, 'ltr']])) {
+      const left = way === 'rtl' ? 15 : 0;
+      box.x = 100 + left;
+      const view = { ...VIEW, left, right: 800 + left };
+      step(f.made, box, OPEN, view);
+      element.style.direction = way;
+      await null;
+      places.push(box.x);
+      assert.deepEqual(f.across, places);
+      for (let i = 0; i < 6; i++) step(f.made, box, OPEN, view);
+      const n = f.made.length;
+      for (let i = 0; i < 6; i++) step(f.made, box, OPEN, view);
+      assert.equal(f.made.length, n, 'at rest nothing is observed anew');
+    }
+    // Another change of the page's attributes observes nothing anew.
+    const n = f.made.length;
+    html.className = 'dark';
+    html.style.color = 'red';
+    await null;
+    assert.equal(f.made.length, n);
+    // Stopped, it hears no more.
+    f.stop();
+    html.style.direction = 'rtl';
+    await null;
+    assert.equal(f.made.length, n);
   });
 
   it('hears a small move once the viewport grew, or lost its scrollbar', () => {

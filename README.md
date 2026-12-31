@@ -429,8 +429,12 @@ that grows) is told once an end shows. One clipped whole is observed in the
 whole page until any of it shows. It is observed at once
 when in the document; a ResizeObserver observes it again at each new size
 (or once it is laid out), and so do the window's `resize` and a new
-`clientWidth` of the root (a scrollbar that comes or goes). Without an
-IntersectionObserver nothing is heard.
+`clientWidth` of the root (a scrollbar that comes or goes). A page that
+turns right to left may take its scrollbar to its other side (Chrome): every
+box then moves together with the viewport, which no observer reports, so one
+MutationObserver a document hears `dir`, `style` and `class` change on
+`<html>` and `<body>` and observes every box again when their direction did.
+Without an IntersectionObserver nothing is heard.
 
 The viewport (ren-core's `$viewport` and `$media`, the host's `viewport`)
 is the window's `innerWidth` and `innerHeight`, as CSS media queries read
@@ -532,7 +536,7 @@ npm test           # declarations, tsc --checkJs --strict, the TypeScript consum
   every step it takes into view, out of it and with what clips it, one
   larger than its view, one clipped whole waiting, one that moves at every step and the last
   step it takes, one scrolled into view, a browser's viewport apart from
-  the root's client box and one that grew, nothing observed anew at rest,
+  the root's client box and one that grew, a page that turns right to left, nothing observed anew at rest,
   and the stop with its owner.
 - `test/list.test.jsx` counts the reconciler's DOM mutations (a
   MutationObserver) on swap, reverse, shuffle, insert, remove, append,

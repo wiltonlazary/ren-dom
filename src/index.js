@@ -196,6 +196,44 @@ const EVERYWHERE = [1000000, 1000000, 1000000, 1000000];
  */
 const views = new WeakMap();
 
+/** What hears a document's page turn (`turning`), and what stops watching it. @type {WeakMap<any, { handlers: Set<() => void>, stop: () => void }>} */
+const turns = new WeakMap();
+
+/**
+ * Hears a page turn right to left or back, which may take its scrollbar to
+ * its other side: every box and the viewport move by its width together,
+ * which no observer of a place or a size tells. The direction is read again
+ * when an attribute that may set it changes on the page's root or body: one
+ * MutationObserver a document, while something listens.
+ * @param {any} d @param {() => void} handler
+ */
+function turning(d, handler) {
+  let own = turns.get(d);
+  if (own === undefined) {
+    const win = d.defaultView;
+    if (typeof win?.MutationObserver !== 'function') return () => {};
+    const pages = [d.documentElement, d.body].filter(n => n != null);
+    const way = () => pages.map(n => win.getComputedStyle(n).direction).join();
+    let was = way();
+    const handlers = /** @type {Set<() => void>} */ (new Set());
+    const observer = new win.MutationObserver(() => {
+      const now = way();
+      if (now === was) return;
+      was = now;
+      for (const h of [...handlers]) if (handlers.has(h)) h();
+    });
+    for (const n of pages) observer.observe(n, { attributes: true, attributeFilter: ['dir', 'style', 'class'] });
+    turns.set(d, (own = { handlers, stop: () => observer.disconnect() }));
+  }
+  const { handlers, stop } = own;
+  handlers.add(handler);
+  return () => {
+    if (!handlers.delete(handler) || handlers.size > 0) return;
+    stop();
+    turns.delete(d);
+  };
+}
+
 /** A CSS property name (a custom one too): what a state rule may declare. */
 const PROPERTY = /^-{0,2}[a-zA-Z][-a-zA-Z0-9]*$/;
 /**
@@ -2864,7 +2902,8 @@ function make(document, options, mode) {
    * goes, so the scrolls around it are heard as well. One
    * clipped whole is observed everywhere, until some of it shows. It is observed at once when it is in the
    * document, and again when its size changes (or once it is laid out) and
-   * when the window's size or a scrollbar changes the viewport. Where the
+   * when the window's size, a scrollbar or the page's direction changes the
+   * viewport. Where the
    * window has no IntersectionObserver nothing is heard.
    * @param {any} node @param {(event: any) => void} handler
    */
@@ -3000,12 +3039,14 @@ function make(document, options, mode) {
       if (root.clientWidth !== wide) unfit();
     });
     win.addEventListener('resize', unfit);
+    const unturned = turning(d, unfit);
     if (node.isConnected) observe();
     return () => {
       open = false;
       leave();
       unsized();
       unwidened();
+      unturned();
       win.removeEventListener('resize', unfit);
     };
   };

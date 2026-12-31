@@ -644,6 +644,30 @@ describe('ren-core worker mode (DOM)', () => {
     assert.equal(typeof /** @type {any} */ ($shadow({ document })).rtl, 'function');
   });
 
+  it('moves the focus on from a node as Tab does (onward), in the trap or the shadow root it is in', () => {
+    const { document, remote } = setup();
+    const H = /** @type {any} */ ($dom(document));
+    const refs = /** @type {Record<string, any>} */ ({});
+    const stop = (/** @type {string} */ k, tabIndex = 0) => <Action id={k} tabIndex={tabIndex} ref={(/** @type {any} */ n) => (refs[k] = n)} />;
+    render(() => <View>{stop('a')}{stop('last')}<View trap>{stop('c')}{stop('d')}</View>{stop('b')}{stop('first', 2)}</View>, remote);
+    /** @param {string} k @param {boolean} [back] */
+    const from = (k, back = false) => {
+      refs[k].focus();
+      H.onward(refs[k], back);
+      return document.activeElement.id;
+    };
+    assert.deepEqual([from('a'), from('last', true), from('c'), from('d'), from('c', true)], ['last', 'a', 'd', 'c', 'd']);
+    assert.deepEqual([from('first'), from('a', true), from('b')], ['a', 'first', 'b'], 'a tabindex above 0 first; the last stays');
+    refs.a.focus();
+    H.onward(refs.b, false);
+    assert.equal(document.activeElement, refs.a, 'not from one that has no focus');
+    const shadow = refs.c.parentNode.appendChild(document.createElement('div')).attachShadow({ mode: 'open' });
+    shadow.innerHTML = '<button id="x"></button><button id="y"></button>';
+    shadow.firstChild.focus();
+    H.onward(shadow.firstChild, false);
+    assert.equal(shadow.activeElement?.id, 'y');
+  });
+
   it('moves the focus a worker asks for, and tells the worker the one the user moved', { timeout: 30000 }, async () => {
     const t = pair(() => {
       /** @type {Record<string, any>} */

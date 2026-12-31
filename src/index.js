@@ -180,7 +180,7 @@ const takesSpace = tag => SHARED_TAGS.has(tag) || (MATH_TAGS.has(tag) && tag !==
  * not passive, so a handler can keep the page from scrolling.
  * @param {string} event
  */
-const activeFor = event => (event === 'touchstart' || event === 'touchmove' ? ACTIVE : undefined);
+const activeFor = event => (event === 'touchstart' || event === 'touchmove' || event === 'wheel' ? ACTIVE : undefined);
 const ACTIVE = { passive: false };
 
 /** The distinct styles a host keeps the state class of (ren-canv's caches keep as many). */
@@ -2336,12 +2336,17 @@ function eventOf(role, name) {
   if (name === 'change' && role === 'Edit') return 'input';
   if (name === 'key') return 'keydown';
   if (name === 'submit' && role === 'Edit') return 'keydown';
+  if (name === 'wheel:up' || name === 'wheel:down') return 'wheel';
   return name;
 }
 
+/** The name `prevent` gives a wheel's turn up or down (`wheel:up`); none for one across, or with Shift, which turns it across. @param {any} e */
+const wheelOf = e => (e.shiftKey || !(Math.abs(e.deltaY) > Math.abs(e.deltaX)) ? null : e.deltaY < 0 ? 'wheel:up' : 'wheel:down');
+
 /**
  * The ren-core event names `prevent` names: a string of names, a list, or true
- * for press and submit; `key:<key>` names one key (`key:ArrowDown`, `key:Space`).
+ * for press and submit; `key:<key>` names one key (`key:ArrowDown`, `key:Space`), `wheel:up` and `wheel:down` the
+ * wheel's turn that way.
  * @param {any} value
  * @returns {string[]}
  */
@@ -2514,8 +2519,8 @@ function make(document, options, mode) {
   /**
    * `prevent`: default actions to cancel synchronously, before any handler
    * (and before the event leaves for a worker). An Edit's submit cancels only
-   * Enter; a key named cancels its own press, not one with Ctrl, Cmd or Alt
-   * (the browser's) nor an input method's. A `pointerdown` on what
+   * Enter; a key named cancels its own press, one with Ctrl or Cmd only as
+   * `Mod+` names it (`key:Mod+z`), never one with Alt or an input method's. A `pointerdown` on what
    * takes the focus inside (a field, an Action, a button, a link) keeps its
    * default, the focus and the caret: only its own cancels it.
    * @param {any} node @param {any} value
@@ -2546,8 +2551,8 @@ function make(document, options, mode) {
       }
       return false;
     };
-    const added = names.map(name => cancel(eventOf(role, name), e => (role !== 'Edit' || name !== 'submit' || e.key === 'Enter') && (name !== 'pointerdown' || !taken(e))));
-    if (keys !== null) added.push(cancel('keydown', e => !e.ctrlKey && !e.metaKey && !e.altKey && !e.isComposing && keys.has(e.key === ' ' ? 'Space' : e.key)));
+    const added = names.map(name => cancel(eventOf(role, name), e => (role !== 'Edit' || name !== 'submit' || e.key === 'Enter') && (name !== 'pointerdown' || !taken(e)) && (!name.startsWith('wheel:') || name === wheelOf(e))));
+    if (keys !== null) added.push(cancel('keydown', e => !e.altKey && !e.isComposing && typeof e.key === 'string' && keys.has(e.ctrlKey || e.metaKey ? 'Mod+' + e.key.toLowerCase() : e.key === ' ' ? 'Space' : e.key)));
     blocks.set(node, added);
   };
   // Delegation: the handler of each delegated event type sits on its node
@@ -3935,6 +3940,22 @@ function make(document, options, mode) {
   H.rtl = (/** @type {any} */ node) => {
     const el = node.nodeType === 1 ? node : node.host ?? node.parentElement;
     return el?.ownerDocument.defaultView?.getComputedStyle(el).direction === 'rtl';
+  };
+  // The focus goes on from a node as Tab moves it, for a worker's view: in the trap it is in, else to what Tab reaches next
+  // in its document or shadow root, those with a `tabindex` above 0 first; from the last (or, back, the first) of a page it stays.
+  H.onward = (/** @type {any} */ node, /** @type {boolean} */ back) => {
+    const root = node.getRootNode();
+    const active = root.activeElement;
+    if (active == null || !node.contains(active)) return;
+    let trap = active;
+    while (trap !== null && trap[TRAP] !== true) trap = trap.parentElement;
+    const list = focusables(trap ?? root.body ?? root);
+    const rank = (/** @type {any} */ el) => (el.tabIndex > 0 ? el.tabIndex : Infinity);
+    if (list.some(el => el.tabIndex > 0)) list.sort((a, b) => (rank(a) === rank(b) ? 0 : rank(a) - rank(b)));
+    const at = list.indexOf(active);
+    if (at < 0) return;
+    const next = at + (back ? -1 : 1);
+    (trap === null ? list[next] : list[(next + list.length) % list.length])?.focus();
   };
   // A new theme at once: the root's host element gets its tokens, so
   // everything inside follows (as with any custom property); the view and

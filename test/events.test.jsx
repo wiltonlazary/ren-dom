@@ -96,6 +96,14 @@ describe('ren-core event delegation', () => {
     assert.deepEqual(kept('contextmenu', () => new window.MouseEvent('contextmenu', { bubbles: true, cancelable: true })), []);
     assert.deepEqual(kept('press', () => new window.MouseEvent('click', { bubbles: true, cancelable: true })), []);
     assert.deepEqual(kept('key:Enter', () => new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })), []);
+    // A wheel's turn one way, not across.
+    const wheel = (/** @type {string} */ name, /** @type {any} */ init) => kept(name, () => Object.defineProperty(new window.WheelEvent('wheel', { bubbles: true, cancelable: true, ...init }), 'shiftKey', { value: init.shiftKey === true })).length === 0;
+    assert.deepEqual([wheel('wheel', { deltaY: 1 }), wheel('wheel:down', { deltaY: 1 }), wheel('wheel:up', { deltaY: 1 }), wheel('wheel:up', { deltaY: -1 }), wheel('wheel:up', { deltaY: -1, deltaX: 5 }), wheel('wheel:up', { deltaY: -1, shiftKey: true })], [true, true, false, true, false, false]);
+    // One with Ctrl or Cmd as `Mod+` names it, whatever the case; not with Alt too, nor a plain one.
+    const chord = (/** @type {any} */ init) => kept('key:Mod+z', () => new window.KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init })).length;
+    const all = chord({ key: 'z' });
+    assert.ok(all > 0);
+    assert.deepEqual([chord({ key: 'z', ctrlKey: true }), chord({ key: 'Z', metaKey: true, shiftKey: true }), chord({ key: 'z', ctrlKey: true, altKey: true }), chord({ key: 'y', ctrlKey: true })], [0, 0, all, all]);
   });
 
   it('listens once per type at the container, not on the nodes', () => {

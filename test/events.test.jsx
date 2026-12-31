@@ -57,6 +57,47 @@ const setup = () => {
 };
 
 describe('ren-core event delegation', () => {
+  it('cancels a press on a node and what is in it by its prevent, but not on what takes the focus there, which only its own cancels', () => {
+    const { window, container } = setup();
+    const box = (/** @type {string} */ prevent) => (
+      <View prevent={prevent}>
+        <Label data-in="label" text="Name" />
+        <Edit data-in="edit" />
+        <Edit data-in="lines" lines={3} />
+        <Edit data-in="own" prevent={prevent} />
+        <input data-in="input" />
+        <textarea data-in="textarea" />
+        <div contenteditable="true"><b data-in="rich">x</b></div>
+        <div contenteditable="true" prevent={prevent}><b data-in="rich-own">x</b><input data-in="input-in-rich" /></div>
+        <Action data-in="action" text="Go" />
+        <Action><Label data-in="in-action" text="Open" /></Action>
+        <Action prevent={prevent}><Label data-in="in-own-action" text="Open" /></Action>
+        <button><i data-in="in-button">x</i></button>
+        <a href="#x"><i data-in="in-link">x</i></a>
+        <a><i data-in="in-anchor">x</i></a>
+        <View><Label data-in="deep" text="deep" /></View>
+      </View>
+    );
+    // happy-dom has no isContentEditable: the nearest contenteditable says, as in a browser.
+    const proto = window.HTMLElement.prototype;
+    const had = Object.getOwnPropertyDescriptor(proto, 'isContentEditable');
+    Object.defineProperty(proto, 'isContentEditable', { configurable: true, get() { return this.closest('[contenteditable="true"]') !== null; } });
+    cleanups.push(async () => void (had === undefined ? delete (/** @type {any} */ (proto).isContentEditable) : Object.defineProperty(proto, 'isContentEditable', had)));
+    /** What keeps its default. @param {string} name @param {any} event */
+    const kept = (name, event) => {
+      const stop = render(() => box(name), container);
+      const out = [];
+      for (const el of [container.firstElementChild, ...container.querySelectorAll('[data-in]')]) if (el.dispatchEvent(event())) out.push(el.getAttribute('data-in') ?? 'box');
+      stop();
+      return out;
+    };
+    assert.deepEqual(kept('pointerdown', () => new window.PointerEvent('pointerdown', { bubbles: true, cancelable: true })), ['edit', 'lines', 'input', 'textarea', 'rich', 'input-in-rich', 'action', 'in-action', 'in-button', 'in-link']);
+    // The others reach a field and an Action in it.
+    assert.deepEqual(kept('contextmenu', () => new window.MouseEvent('contextmenu', { bubbles: true, cancelable: true })), []);
+    assert.deepEqual(kept('press', () => new window.MouseEvent('click', { bubbles: true, cancelable: true })), []);
+    assert.deepEqual(kept('key:Enter', () => new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })), []);
+  });
+
   it('listens once per type at the container, not on the nodes', () => {
     const t = setup();
     const root = Root('app');

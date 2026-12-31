@@ -304,7 +304,11 @@ listeners on its ancestors below the root, and an event dispatched on a node
 outside the root (or that does not bubble) does not reach it. `prevent`
 cancels default actions synchronously: ren-core event names, true for press
 and submit, or `key:<key>` for one key (`key:ArrowDown`, `key:Space`)
-without Ctrl, Cmd or Alt.
+without Ctrl, Cmd or Alt. It holds for what is in the node too, but
+what takes the focus itself keeps its own press: an Edit or an Action inside
+(or a field, a `<button>`, an `<a href>` or a `contenteditable` the
+application writes), with what is in it. `pointerdown` there is cancelled
+by its own `prevent`, or one inside it, alone.
 
 The browser sends no focusout for an element removed or hidden while
 focused. When ren-dom removes (a region, a row, a clear) or hides (`hidden`)
@@ -529,8 +533,8 @@ npm test           # declarations, tsc --checkJs --strict, the TypeScript consum
   multi-node rows and positional For.
 - `test/events.test.jsx` covers delegation (bubbling order, `currentTarget`,
   `stopPropagation`, portals, nested roots, a closed shadow root, direct
-  non-bubbling events, disposal) and the root-wide keys, scrolls and
-  presses.
+  non-bubbling events, disposal), a press `prevent` cancels around a field or an Action,
+  and the root-wide keys, scrolls and presses.
 - `test/text.test.jsx` covers the text actions: an Edit's (`replace`
   focused and not, line breaks, read-only, undo and redo, select all), a
   document's and a shadow root's (the Label under a pointer, none over a

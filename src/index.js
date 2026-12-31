@@ -2515,7 +2515,9 @@ function make(document, options, mode) {
    * `prevent`: default actions to cancel synchronously, before any handler
    * (and before the event leaves for a worker). An Edit's submit cancels only
    * Enter; a key named cancels its own press, not one with Ctrl, Cmd or Alt
-   * (the browser's) nor an input method's.
+   * (the browser's) nor an input method's. A `pointerdown` on what
+   * takes the focus inside (a field, an Action, a button, a link) keeps its
+   * default, the focus and the caret: only its own cancels it.
    * @param {any} node @param {any} value
    */
   const prevent = (node, value) => {
@@ -2535,7 +2537,16 @@ function make(document, options, mode) {
       node.addEventListener(event, listener, activeFor(event));
       return () => node.removeEventListener(event, listener);
     };
-    const added = names.map(name => cancel(eventOf(role, name), e => role !== 'Edit' || name !== 'submit' || e.key === 'Enter'));
+    /** Whether an event is on something inside the node that takes the focus itself, editable content as a whole. @param {any} e */
+    const taken = e => {
+      for (const t of e.composedPath()) {
+        if (t === node) return false;
+        if (FIELDS.has(t.tagName) || t.localName === 'button' || (t.localName === 'a' && t.hasAttribute('href'))) return true;
+        if (t.isContentEditable === true && t.parentElement?.isContentEditable !== true) return true;
+      }
+      return false;
+    };
+    const added = names.map(name => cancel(eventOf(role, name), e => (role !== 'Edit' || name !== 'submit' || e.key === 'Enter') && (name !== 'pointerdown' || !taken(e))));
     if (keys !== null) added.push(cancel('keydown', e => !e.ctrlKey && !e.metaKey && !e.altKey && !e.isComposing && keys.has(e.key === ' ' ? 'Space' : e.key)));
     blocks.set(node, added);
   };

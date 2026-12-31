@@ -214,6 +214,7 @@ describe('ren dom portable style', () => {
     assert.deepEqual(props(thin).slice(0, 2), ['calc(var(--ren-bar) / 2)', 'thin']);
     assert.deepEqual(props(inner), ['', '', '', ''], 'a nested Scroll sets none: the sheet starts its width again');
     assert.deepEqual(props(none).slice(0, 2), ['0px', 'none']);
+    assert.deepEqual([thin, inner, none, auto].map(el => el.style.getPropertyValue('scrollbar-width')), ['', '', 'none', ''], 'none holds without the sheet; the others leave the look to it');
     assert.deepEqual(props(auto), ['', '', '', ''], "auto: the theme's bar; a color pair it cannot read sets none");
     const sheet = container.querySelector('style[data-ren-style]').textContent;
     assert.match(sheet, /\[data-ren="Scroll"\][^{]*\{ --ren-bar-size: initial; --ren-bars: initial; \}/, 'a Scroll starts from the theme\'s width, not its parent\'s');

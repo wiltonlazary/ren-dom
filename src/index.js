@@ -795,6 +795,8 @@ function css(v, role) {
           out['--ren-bar-size'] = x === 'thin' ? 'calc(var(--ren-bar) / 2)' : '0px';
           out['--ren-bars'] = x;
         }
+        // Without the sheet too (a view rendered outside an application root), and no look to lose.
+        if (x === 'none') out['scrollbar-width'] = x;
         break;
       case 'scrollbarColor':
         // [thumb, track], inherited as CSS's scrollbar-color.

@@ -419,8 +419,14 @@ where the observer's first report puts the browser's viewport
 quirks mode, a phone's page wider than its screen). On that report the box
 is compared too: one that moved on (a scroll, an animation) is observed
 again at each step until it rests, and at rest no observer is made. A box
-partly clipped is observed at its ratio (a threshold on each side of it),
-one clipped whole everywhere until any of it shows. It is observed at once
+partly clipped (by a Scroll) has two observers, each with a threshold on
+each side of the ratio that shows: one of exactly the part that shows,
+which a move together with what clips it takes some of away, and one of the
+whole page, where a move into view shows more. A box that fills the view of
+its Scroll shows the same part wherever it moves, so the scrolls around a
+partly clipped one are heard as well: another move of it (content above it
+that grows) is told once an end shows. One clipped whole is observed in the
+whole page until any of it shows. It is observed at once
 when in the document; a ResizeObserver observes it again at each new size
 (or once it is laid out), and so do the window's `resize` and a new
 `clientWidth` of the root (a scrollbar that comes or goes). Without an
@@ -523,7 +529,8 @@ npm test           # declarations, tsc --checkJs --strict, the TypeScript consum
 - `test/moves.test.jsx` covers a node's moves (`$moves`) with stand-in
   observers: the root margin of its box, a move told once and observed
   again where it went, a stale report ignored, a clipped box at its ratio,
-  one clipped whole waiting, one that moves at every step and the last
+  every step it takes into view, out of it and with what clips it, one
+  larger than its view, one clipped whole waiting, one that moves at every step and the last
   step it takes, one scrolled into view, a browser's viewport apart from
   the root's client box and one that grew, nothing observed anew at rest,
   and the stop with its owner.

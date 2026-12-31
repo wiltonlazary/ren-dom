@@ -53,9 +53,9 @@ const setup = () => {
     disconnect() {
       this.live = false;
     }
-    /** Reports `ratio` of its node showing in its margin (`rootBounds`, where the browser says). @param {number} ratio @param {any} [rootBounds] */
-    report(ratio, rootBounds) {
-      this.fn([{ target: this.nodes[0], intersectionRatio: ratio, rootBounds }]);
+    /** Reports `ratio` of its node showing in its margin (`rootBounds`, where the browser says), as `intersectionRect`. @param {number} ratio @param {any} [rootBounds] @param {any} [intersectionRect] */
+    report(ratio, rootBounds, intersectionRect = this.nodes[0].getBoundingClientRect()) {
+      this.fn([{ target: this.nodes[0], intersectionRatio: ratio, intersectionRect, rootBounds }]);
     }
   };
   /** @type {any[]} */
@@ -114,7 +114,8 @@ const step = (made, box, clip, view = VIEW) => {
     // A side of which the margin leaves nothing is told as empty.
     const right = Math.max(bounds.left, bounds.right);
     const low = Math.max(bounds.top, bounds.bottom);
-    o.report(ratio, view === null ? null : { ...bounds, right, bottom: low, width: right - bounds.left, height: low - bounds.top });
+    const shown = { left: Math.max(box.x, bounds.left), top: Math.max(box.y, clip.top, bounds.top), right: Math.min(box.x + box.width, bounds.right), bottom: Math.min(box.y + box.height, clip.bottom, bounds.bottom) };
+    o.report(ratio, view === null ? null : { ...bounds, right, bottom: low, width: right - bounds.left, height: low - bounds.top }, shown);
   }
 };
 
@@ -191,12 +192,14 @@ describe('ren dom moves', () => {
     // Heard before it was in the document: observed once laid out.
     assert.equal(made.length, 0);
     sizes[0].report();
-    live(made).report(0.5);
-    const half = live(made);
-    assert.deepEqual(half.options.threshold, [0.5, 0.5001], 'heard when more or less of it shows');
-    half.report(0.5);
+    live(made).report(0.5, undefined, { left: 0, top: 20, right: 100, bottom: 40 });
+    const halves = made.filter(o => o.live);
+    assert.deepEqual(halves.map(o => o.options.threshold), [[0.5, 0.5001], [0.5, 0.5001]], 'heard when more or less of it shows');
+    assert.deepEqual(halves.map(o => o.options.rootMargin), ['1000000px 1000000px 1000000px 1000000px', '-20px -700px -560px 0px'], 'anywhere, and in the part that shows');
+    for (const half of halves) half.report(0.5);
     box.y = -30;
-    half.report(0.2);
+    halves[1].report(0.2);
+    halves[0].report(0.2);
     assert.deepEqual(heard, [-30]);
     live(made).report(0);
     assert.deepEqual(live(made).options.threshold, [1e-7], 'clipped whole: heard when any shows');
@@ -269,6 +272,77 @@ describe('ren dom moves', () => {
     box.y = 302;
     step(made, box, region);
     assert.deepEqual(heard, [300, 302]);
+  });
+
+  it('hears every step of a box partly clipped, as it comes into view, goes out of it, and moves with what clips it', () => {
+    /** Each step moves the box and the edges of the Scroll that clips it by these. @type {Record<string, { clip: { top: number, bottom: number }, box: number, by: number }>} */
+    const ways = {
+      'up into view at its bottom edge': { clip: { top: 100, bottom: 400 }, box: -5, by: 0 },
+      'down out of view at its bottom edge': { clip: { top: 100, bottom: 400 }, box: 5, by: 0 },
+      'down into view at its top edge': { clip: { top: 370, bottom: 700 }, box: 5, by: 0 },
+      'up out of view at its top edge': { clip: { top: 370, bottom: 700 }, box: -5, by: 0 },
+      'down with the Scroll that hides its end': { clip: { top: 100, bottom: 400 }, box: 5, by: 5 },
+      'up with the Scroll that hides its end': { clip: { top: 100, bottom: 400 }, box: -5, by: -5 },
+      'up with the Scroll that hides its start': { clip: { top: 370, bottom: 700 }, box: -5, by: -5 },
+      'down with the Scroll that hides its start': { clip: { top: 370, bottom: 700 }, box: 5, by: 5 },
+    };
+    for (const [what, way] of Object.entries(ways)) {
+      const box = { x: 10, y: 340, width: 100, height: 100 };
+      const clip = { ...way.clip };
+      const { made, heard } = follow(box);
+      const rest = () => {
+        for (let i = 0; i < 6; i++) step(made, box, clip);
+        const n = made.length;
+        for (let i = 0; i < 6; i++) step(made, box, clip);
+        assert.equal(made.length, n, `${what}: at rest nothing is observed anew`);
+        assert.ok(made.filter(o => o.live).length <= 2, what);
+      };
+      rest();
+      const went = [];
+      for (let i = 0; i < 4; i++) {
+        box.y += way.box;
+        clip.top += way.by;
+        clip.bottom += way.by;
+        went.push(box.y);
+        rest();
+        assert.deepEqual(heard, went, what);
+      }
+    }
+  });
+
+  it('hears a box larger than its view scroll, both its ends out of sight', () => {
+    const box = { x: 10, y: 0, width: 100, height: 1000 };
+    const clip = { top: 100, bottom: 400 };
+    const { made, heard, window, document } = follow(box);
+    for (let i = 0; i < 6; i++) step(made, box, clip);
+    box.y = -30;
+    for (let i = 0; i < 6; i++) step(made, box, clip);
+    assert.deepEqual(heard, [], 'the part that shows is the same');
+    document.dispatchEvent(new window.Event('scroll'));
+    assert.deepEqual(heard, [-30]);
+    for (let i = 0; i < 6; i++) step(made, box, clip);
+    // Whole in its view, no scroll is heard: its observer tells.
+    Object.assign(box, { y: 150, height: 100 });
+    for (let i = 0; i < 6; i++) step(made, box, clip);
+    assert.deepEqual(heard, [-30, 150]);
+    box.y = 160;
+    document.dispatchEvent(new window.Event('scroll'));
+    assert.deepEqual(heard, [-30, 150]);
+    step(made, box, clip);
+    assert.deepEqual(heard, [-30, 150, 160]);
+  });
+
+  it('hears a box larger than its view scroll from its end, which lies at the edge of the view', () => {
+    const box = { x: 10, y: 100, width: 100, height: 1000 };
+    const clip = { top: 100, bottom: 400 };
+    const { made, heard, window, document } = follow(box);
+    for (let i = 0; i < 6; i++) step(made, box, clip);
+    for (const y of [93, 86]) {
+      box.y = y;
+      document.dispatchEvent(new window.Event('scroll'));
+      for (let i = 0; i < 6; i++) step(made, box, clip);
+    }
+    assert.deepEqual(heard, [93, 86]);
   });
 
   it('comes to rest wherever the browser takes the viewport to be, and hears a move from there', () => {

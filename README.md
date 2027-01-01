@@ -75,7 +75,12 @@ content centered along it as the canvases lay it out; Labels keep line breaks an
 least), so it holds without the sheet; the rest is the browser's own CSS,
 grid included. The
 `hover`, `press` and `focus` styles become one class per distinct set of
-rules in the host's own stylesheet (`:hover`, `:active`, `:focus`). A
+rules in the host's own stylesheet (`:hover`, `:active`, `:focus`). What a
+change moved under a still pointer is hovered, and what it moved away is
+not, though the change comes after the press (a fetch's rows, a worker's
+answer): Chrome looks again only in a later frame, so after a change the
+host asks for the frame that lays it out and the one after it
+(`scripts/hover-check.mjs` checks it in Chrome). A
 style's `ring` becomes the element's `data-ren-ring`, which the sheet
 reads: an element whose ring is false shows no outline when focused, and
 the browser's ring (`outline: auto`, along the corners) goes, while it
@@ -580,6 +585,8 @@ npm test           # declarations, tsc --checkJs --strict, the TypeScript consum
 - `test/style.test.jsx` covers the portable style on the DOM: ren-core's
   vocabulary written as CSS, the box model's defaults on every primitive,
   state styles as classes, and the shorthand props a style overrides.
+- `test/hover.test.jsx` covers the frames asked for after a change, one
+  chain however many changes wait and none at rest.
 - `test/behavior.test.jsx` covers the `behavior` option: an app's host
   styles (with `styles: false` too) and their removal, a page's none, each
   switch alone, Edits and the application's text fields selectable with the

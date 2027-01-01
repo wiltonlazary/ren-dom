@@ -4226,10 +4226,25 @@ function make(document, options, mode) {
       H.present?.();
     }
   };
+  /** The frames still to come after the last change: the one that lays it out, and the one after. */
+  let frames = 0;
+  const frame = () => {
+    if (--frames > 0) ask();
+  };
+  // timer: fallback, Chrome finds what is under a still pointer again (its hover, its cursor, what it enters and leaves)
+  // only in a frame after the one that laid a change out, and nothing else may ask for that one.
+  const ask = () => void doc.defaultView.requestAnimationFrame(frame);
+  H.present = () => {
+    if (typeof doc.defaultView?.requestAnimationFrame !== 'function') return;
+    const asked = frames > 0;
+    frames = 2;
+    if (!asked) ask();
+  };
   if (flow !== null) {
     // Every primitive needs its item: templates are built through the host
     // calls, not cloned.
     delete H.clone;
+    const follow = H.present;
     H.present = () => {
       for (const node of refit) {
         const held = /** @type {{ w: number, h: number }} */ (over.get(node));
@@ -4247,6 +4262,7 @@ function make(document, options, mode) {
         for (const item of rewrite) write(item);
         rewrite.clear();
       });
+      follow();
     };
   }
   return H;
